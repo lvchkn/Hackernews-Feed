@@ -1,7 +1,7 @@
 version: "3"
 services:
   nginx:
-    image: nginx:1.29-alpine
+    image: nginx:1.31.9-alpine
     ports:
       - "80:80"
     volumes:
@@ -24,7 +24,7 @@ services:
     profiles:
       - with-mq
   postgres:
-    image: postgres:18.1-alpine
+    image: postgres:19.0-alpine
     ports:
       - "5432:5432"
     environment:
@@ -32,7 +32,7 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PW}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB" ]
       interval: 10s
@@ -40,9 +40,10 @@ services:
       retries: 5
     restart: unless-stopped
   adminer:
-    image: adminer:5.4.1
+    image: adminer:6.3.4
     ports:
       - "8083:8080"
     restart: unless-stopped
 volumes:
   pgdata:
+  pgdata19:

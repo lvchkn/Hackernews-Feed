@@ -28,7 +28,7 @@ public class StoriesRepository : IStoriesRepository
 
     public async Task<Story?> GetByIdAsync(int id)
     {
-        var story = await _dbContext.Stories
+        Story? story = await _dbContext.Stories
             .AsNoTracking()
             .Include(s => s.Tags)
                 .ThenInclude(t => t.Aliases)
@@ -41,7 +41,7 @@ public class StoriesRepository : IStoriesRepository
 
     private async Task<Story?> GetByIdAsyncWithTracking(int id)
     {
-        var story = await _dbContext.Stories
+        Story? story = await _dbContext.Stories
             .Include(s => s.Tags)
             .Include(s => s.FavouritedBy)
             .AsSplitQuery()
@@ -52,7 +52,7 @@ public class StoriesRepository : IStoriesRepository
 
     public async Task<List<Story>> GetByAuthorAsync(string author)
     {
-        var stories = await _dbContext.Stories
+        List<Story> stories = await _dbContext.Stories
             .AsNoTracking()
             .Include(s => s.Tags)
             .Include(s => s.FavouritedBy)
@@ -65,7 +65,7 @@ public class StoriesRepository : IStoriesRepository
 
     public async Task<List<Story>> GetAllAsync()
     {
-        var stories = await _dbContext.Stories
+        List<Story> stories = await _dbContext.Stories
             .AsNoTracking()
             .Include(s => s.Tags)
             .Include(s => s.FavouritedBy)
@@ -77,7 +77,7 @@ public class StoriesRepository : IStoriesRepository
 
     public async Task<List<Tag>> GetTagsAsync(int storyId)
     {
-        var story = await GetByIdAsync(storyId);
+        Story? story = await GetByIdAsync(storyId);
 
         return story?.Tags.ToList() ?? [];
     }
@@ -87,17 +87,22 @@ public class StoriesRepository : IStoriesRepository
         int skip,
         int take)
     {
-        var filteredStories = Filter(searchCriteria);
-        var sortedStories = Sort(filteredStories, sortingParameters);
-        var rankedStories = Rank(sortedStories);
-        var pagedStories = await PageAsync(rankedStories, skip, take);
+        IQueryable<Story> filteredStories = Filter(searchCriteria);
+        var requestedOrder = sortingParameters.ToList();
+
+        IOrderedQueryable<Story> orderedStories = requestedOrder.Count > 0
+            ? Sort(filteredStories, requestedOrder)
+            : Rank(filteredStories);
+
+        // Ids are unique, so tied stories keep a fixed order across pages
+        PagedStories pagedStories = await PageAsync(orderedStories.ThenByDescending(s => s.Id), skip, take);
 
         return pagedStories;
     }
 
     public async Task<bool> AddAsync(Story newStory)
     {
-        var story = await GetByIdAsyncWithTracking(newStory.Id);
+        Story? story = await GetByIdAsyncWithTracking(newStory.Id);
 
         if (story is not null)
         {
@@ -114,7 +119,7 @@ public class StoriesRepository : IStoriesRepository
 
     public async Task<bool> UpdateAsync(int id, Story updatedStory)
     {
-        var story = await GetByIdAsyncWithTracking(id);
+        Story? story = await GetByIdAsyncWithTracking(id);
 
         if (story is null)
         {
@@ -132,7 +137,7 @@ public class StoriesRepository : IStoriesRepository
 
     public async Task<bool> DeleteAsync(int id)
     {
-        var story = await GetByIdAsyncWithTracking(id);
+        Story? story = await GetByIdAsyncWithTracking(id);
 
         if (story is null)
         {
@@ -148,36 +153,36 @@ public class StoriesRepository : IStoriesRepository
 
     private IQueryable<Story> Filter(SearchCriteria searchCriteria)
     {
-        var stories = _dbContext.Stories
+        IQueryable<Story> stories = _dbContext.Stories
             .TagWith("Sort and paginate")
             .AsNoTracking()
             .Include(s => s.Tags)
             .Include(s => s.FavouritedBy)
             .AsSplitQuery();
 
-        var filteredStories = _queryFilter.Filter(stories, searchCriteria);
+        IQueryable<Story> filteredStories = _queryFilter.Filter(stories, searchCriteria);
 
         return filteredStories;
     }
 
-    private IQueryable<Story> Sort(IQueryable<Story> stories, IEnumerable<SortParameters> sortingParameters)
+    private IOrderedQueryable<Story> Sort(IQueryable<Story> stories, IEnumerable<SortParameters> sortingParameters)
     {
-        var sortedStories = _querySort.Sort(stories, sortingParameters);
+        IOrderedQueryable<Story> sortedStories = _querySort.Sort(stories, sortingParameters);
         return sortedStories;
     }
 
-    private IQueryable<Story> Rank(IQueryable<Story> stories)
+    private IOrderedQueryable<Story> Rank(IQueryable<Story> stories)
     {
-        var rankedStories = stories.OrderBy(s => s.Rank);
+        IOrderedQueryable<Story> rankedStories = stories.OrderByDescending(s => s.Rank);
         return rankedStories;
     }
 
     private async Task<PagedStories> PageAsync(IQueryable<Story> stories, int skip, int take)
     {
         double filteredStoriesCount = await stories.CountAsync();
-        var totalPagesCount = (int)Math.Ceiling(filteredStoriesCount / take);
+        int totalPagesCount = (int)Math.Ceiling(filteredStoriesCount / take);
 
-        var paginatedStories = await stories.Skip(skip)
+        List<Story> paginatedStories = await stories.Skip(skip)
             .Take(take)
             .ToListAsync();
 

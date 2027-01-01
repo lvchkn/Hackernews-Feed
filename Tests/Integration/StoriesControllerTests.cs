@@ -31,21 +31,21 @@ public class StoriesControllerTests
     public async Task Up_to_first_10_stories_are_returned_when_no_query_provided()
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var storiesCount = dbContext.SeedStories();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        int storiesCount = dbContext.SeedStories();
 
         var expectedStories = dbContext.Stories
             .Select(s => MapToStoryDto(s))
             .ToList();
 
         // Act
-        var response = await client.GetAsync("/api/stories", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync("/api/stories", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
         Assert.Equivalent(expectedStories, pagedData?.Stories);
@@ -58,12 +58,12 @@ public class StoriesControllerTests
     public async Task Stories_are_sorted_by_title_in_desc_order()
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var storiesCount = dbContext.SeedStories();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        int storiesCount = dbContext.SeedStories();
 
         var expectedStories = dbContext.Stories
             .OrderByDescending(s => s.Title)
@@ -71,13 +71,101 @@ public class StoriesControllerTests
             .ToList();
 
         // Act
-        var response = await client.GetAsync("/api/stories?orderBy=title,desc", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync("/api/stories?orderBy=title desc", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
-        Assert.Equivalent(expectedStories, pagedData?.Stories);
-        Assert.Equal(storiesCount, pagedData?.Stories.Count);
+        Assert.NotNull(pagedData);
+        Assert.Equal(storiesCount, pagedData.Stories.Count);
+        Assert.Equal(expectedStories.Select(s => s.Title), pagedData.Stories.Select(s => s.Title));
+    }
+
+    [Theory]
+    [InlineData("score asc", new[] { 25, 44, 79, 250, 900 })]
+    [InlineData("score desc", new[] { 900, 250, 79, 44, 25 })]
+    [InlineData("title asc, score desc", new[] { 79, 250, 44, 900, 25 })]
+    [InlineData("title desc, score asc", new[] { 25, 900, 44, 250, 79 })]
+    public async Task Requested_order_takes_precedence_over_rank(string orderBy, int[] expectedScores)
+    {
+        // Arrange
+        HttpClient client = _webAppFactory.CreateClient().WithTestAuth();
+
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        dbContext.SeedStories();
+        await AssignRanksByTimeAsync(dbContext);
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?orderBy={orderBy}", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+
+        // Assert
+        Assert.NotNull(pagedData);
+        Assert.Equal(expectedScores, pagedData.Stories.Select(s => s.Score));
+    }
+
+    [Fact]
+    public async Task Highest_ranked_stories_come_first_when_no_order_is_requested()
+    {
+        // Arrange
+        HttpClient client = _webAppFactory.CreateClient().WithTestAuth();
+
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        dbContext.SeedStories();
+        await AssignRanksByTimeAsync(dbContext);
+        var orderedStories = dbContext.Stories.OrderByDescending(s => s.Rank)
+            .Select(s => s.Time).ToArray();
+
+        // Act
+        HttpResponseMessage response = await client.GetAsync("/api/stories", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+
+        // Assert
+        Assert.NotNull(pagedData);
+        Assert.Equal(orderedStories, pagedData.Stories.Select(s => s.Time));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("score desc")]
+    [InlineData("title asc, score desc")]
+    [InlineData("id desc")]
+    public async Task Tied_stories_are_paged_newest_id_first_without_gaps_or_repeats(string orderBy)
+    {
+        // Arrange
+        HttpClient client = _webAppFactory.CreateClient().WithTestAuth();
+
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        dbContext.Stories.RemoveRange(dbContext.Stories);
+        dbContext.Stories.AddRange(Enumerable.Range(0, 5)
+            .Select(_ => new Story { By = "User", Title = "Same title", Score = 10, Time = 1 }));
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        List<int> expectedIds = await dbContext.Stories
+            .OrderByDescending(s => s.Id)
+            .Select(s => s.Id)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        // Act
+        var pagedIds = new List<int>();
+        for (int pageNumber = 1; pageNumber <= 3; pageNumber++)
+        {
+            string responseJson = await client.GetStringAsync(
+                $"/api/stories?orderBy={orderBy}&pageNumber={pageNumber}&pageSize=2",
+                TestContext.Current.CancellationToken);
+            PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+
+            Assert.NotNull(pagedData);
+            pagedIds.AddRange(pagedData.Stories.Select(s => s.Id));
+        }
+
+        // Assert
+        Assert.Equal(expectedIds, pagedIds);
     }
 
     [Theory]
@@ -87,11 +175,11 @@ public class StoriesControllerTests
     public async Task Stories_are_filtered_by_title_with_fuzzy_search(string search)
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         dbContext.SeedStories();
 
         var expectedStories = dbContext.Stories
@@ -100,9 +188,9 @@ public class StoriesControllerTests
             .ToList();
 
         // Act
-        var response = await client.GetAsync($"/api/stories?search={search}", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?search={search}", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
         Assert.Equivalent(expectedStories, pagedData?.Stories);
@@ -116,28 +204,28 @@ public class StoriesControllerTests
     public async Task Stories_are_ordered_and_filtered(string search)
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         dbContext.SeedStories();
 
-        var orderBy = "score asc";
-        var expectedStories = dbContext.Stories
+        string orderBy = "score asc";
+        var expectedIds = dbContext.Stories
             .Where(s => EF.Functions.ILike(s.Title, $"%{search}%"))
             .OrderBy(s => s.Score)
-            .Select(s => MapToStoryDto(s))
+            .Select(s => s.Id)
             .ToList();
 
         // Act
-        var response = await client.GetAsync($"/api/stories?orderBy={orderBy}&search={search}", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?orderBy={orderBy}&search={search}", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
-        Assert.Equivalent(expectedStories, pagedData?.Stories);
-        Assert.Equal(expectedStories.Count, pagedData?.Stories.Count);
+        Assert.NotNull(pagedData);
+        Assert.Equal(expectedIds, pagedData.Stories.Select(s => s.Id));
     }
 
     [Theory]
@@ -158,17 +246,17 @@ public class StoriesControllerTests
     public async Task Pagination_Works(int pageNumber, int pageSize, int returnedStoriesCount, int totalPagesCount)
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         dbContext.SeedStories();
 
         // Act
-        var response = await client.GetAsync($"/api/stories?pageNumber={pageNumber}&pageSize={pageSize}", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?pageNumber={pageNumber}&pageSize={pageSize}", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? pagedData = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
         Assert.Equivalent(returnedStoriesCount, pagedData?.Stories.Count);
@@ -183,26 +271,36 @@ public class StoriesControllerTests
     public async Task Pagination_Edge_Cases(int pageNumber, int pageSize)
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         dbContext.SeedStories();
 
         // Act
-        var response = await client.GetAsync($"/api/stories?pageNumber={pageNumber}&pageSize={pageSize}", TestContext.Current.CancellationToken);
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?pageNumber={pageNumber}&pageSize={pageSize}", TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-        var json = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        string json = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        JsonElement root = doc.RootElement;
         Assert.Equal((int)response.StatusCode, root.GetProperty("status").GetInt32());
         Assert.True(root.GetProperty("title").GetString() is not null);
         Assert.True(root.GetProperty("detail").GetString() is not null);
+    }
+
+    private static async Task AssignRanksByTimeAsync(AppDbContext dbContext)
+    {
+        foreach (Story? story in await dbContext.Stories.ToListAsync(TestContext.Current.CancellationToken))
+        {
+            story.Rank = story.Time;
+        }
+
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     private static StoryDto MapToStoryDto(Story story)
@@ -231,19 +329,19 @@ public class StoriesControllerTests
     public async Task GetStories_EmptyDb()
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         dbContext.Stories.RemoveRange(dbContext.Stories);
         dbContext.SaveChanges();
 
         // Act
-        var response = await client.GetAsync("/api/stories", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var paged = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync("/api/stories", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? paged = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
         Assert.NotNull(paged);
@@ -255,11 +353,11 @@ public class StoriesControllerTests
     public async Task GetStories_SearchSpecialCharacters()
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         dbContext.Stories.RemoveRange(dbContext.Stories);
 
         var storyWithSpecialCharacters = new Story { By = "Test_User", Title = "C++ & .NET: What's new?", Score = 1, Time = 1 };
@@ -267,9 +365,9 @@ public class StoriesControllerTests
         dbContext.SaveChanges();
 
         // Act
-        var response = await client.GetAsync($"/api/stories?search={WebUtility.UrlEncode("C++")}", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var paged = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?search={WebUtility.UrlEncode("C++")}", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? paged = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
         Assert.NotNull(paged);
@@ -281,17 +379,17 @@ public class StoriesControllerTests
     public async Task GetStories_LargePageSize_ReturnsAll()
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
+        HttpClient client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
 
-        using var scope = _webAppFactory.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var count = dbContext.SeedStories();
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        int count = dbContext.SeedStories();
 
         // Act
-        var response = await client.GetAsync($"/api/stories?pageSize=100", TestContext.Current.CancellationToken);
-        var responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        var paged = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
+        HttpResponseMessage response = await client.GetAsync($"/api/stories?pageSize=100", TestContext.Current.CancellationToken);
+        string responseJson = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        PagedStoriesDto? paged = JsonSerializer.Deserialize<PagedStoriesDto>(responseJson, _jsonSerializerOptions);
 
         // Assert
         Assert.NotNull(paged);

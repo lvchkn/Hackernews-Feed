@@ -4,6 +4,7 @@ using JetBrains.Annotations;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -17,7 +18,7 @@ namespace Tests.Integration;
 [UsedImplicitly]
 public class TestServerFixture<T> : WebApplicationFactory<T>, IAsyncLifetime where T : class, new()
 {
-    private readonly PostgreSqlContainer _postgresContainer = new PostgreSqlBuilder("postgres:15.15-alpine")
+    private readonly PostgreSqlContainer _postgresContainer = new PostgreSqlBuilder("postgres:19.0-alpine")
         .WithDatabase("testdb")
         .WithUsername("testuser")
         .WithPassword("testpw")
@@ -26,7 +27,7 @@ public class TestServerFixture<T> : WebApplicationFactory<T>, IAsyncLifetime whe
         .WithCleanUp(true)
         .Build();
 
-    private readonly RabbitMqContainer _rmqContainer = new RabbitMqBuilder("rabbitmq:3.13-alpine")
+    private readonly RabbitMqContainer _rmqContainer = new RabbitMqBuilder("rabbitmq:4.2.0-alpine")
         .WithUsername("testuser")
         .WithPassword("testpw")
         .WithExposedPort(5672)
@@ -59,6 +60,8 @@ public class TestServerFixture<T> : WebApplicationFactory<T>, IAsyncLifetime whe
 
         builder.ConfigureTestServices(services =>
         {
+            services.PostConfigure<RateLimiterOptions>(options => options.GlobalLimiter = null);
+
             services.AddAuthentication(authOptions =>
             {
                 authOptions.DefaultAuthenticateScheme = "Test";
@@ -67,11 +70,9 @@ public class TestServerFixture<T> : WebApplicationFactory<T>, IAsyncLifetime whe
             .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                 "Test", _ => {});
 
-            services.AddAuthorization(options =>
-            {
-                options.AddPolicy("AdminOnly", policy =>
+            services.AddAuthorizationBuilder()
+                .AddPolicy("AdminOnly", policy =>
                     policy.RequireRole("Admin"));
-            });
 
             var storyFetcherDescriptor = services.SingleOrDefault(s => s.ImplementationType == typeof(StoryFetcher));
 

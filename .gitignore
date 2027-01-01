@@ -39,5 +39,7 @@ Desktop.ini
 appsettings.Development.json
 appsettings.Production.json
 .vscode/
+**/.claude/.cc-writes
 .env*
 *dump*.sql
+*.dump

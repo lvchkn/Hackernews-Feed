@@ -69,12 +69,16 @@ public class StoriesService : IStoriesService
             throw new QueryParameterException("page size cannot be less than 1");
         }
 
-        var parsedSortingParameters = SortingParametersParser.Parse(orderBy);
+        // Without a requested order, the repository falls back to ranking
+        List<SortParameters> parsedSortingParameters = string.IsNullOrWhiteSpace(orderBy)
+            ? []
+            : SortingParametersParser.Parse(orderBy);
+
         int skip = Math.Max((pageNumber - 1) * pageSize, 0);
         int take = pageSize;
         var searchCriteria = new SearchCriteria(search, 0);
 
-        var pagedObject = await _storiesRepository.GetPagedAsync(parsedSortingParameters, searchCriteria, skip, take);
+        PagedStories pagedObject = await _storiesRepository.GetPagedAsync(parsedSortingParameters, searchCriteria, skip, take);
 
         var stories = pagedObject.Stories.Select(s => s.ToStoryDto()).ToList();
 
@@ -85,11 +89,6 @@ public class StoriesService : IStoriesService
             PageSize = pageSize,
             PageNumber = pageNumber,
         };
-
-        // if (parsedSortingParameters.Count > 0 || !string.IsNullOrEmpty(search)) //TODO
-        // {
-        //     return pagedStories;
-        // }
 
         return pagedStories;
     }

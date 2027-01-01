@@ -74,7 +74,6 @@ public class TagsControllerTests
         var tag = new Tag { Name = expectedTagName, Category = expectedTagCategory };
         var story = new Story
         {
-            Id = 1,
             Title = "Test Story",
             By = "testuser",
             Score = 10,

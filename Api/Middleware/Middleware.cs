@@ -11,9 +11,9 @@ public static class Middleware
                 ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
             })
             .UseMiddleware<CustomExceptionHandler>()
-            .UseRateLimiter()
             .UseCors()
             .UseAuthentication()
+            .UseRateLimiter()
             .UseAuthorization()
             .UseMiddleware<HttpRequestsInterceptor>();
 
@@ -26,7 +26,7 @@ public static class Middleware
                     options.RoutePrefix = string.Empty;
                 });
         }
-        
+
         return app;
     }
 }
