@@ -1,7 +1,7 @@
 version: "3"
 services:
   feed:
-    image: ghcr.io/lvchkn/hnfeed:2.4.0
+    image: ghcr.io/lvchkn/hnfeed:2.5.0
     environment:
       - ASPNETCORE_ENVIRONMENT=production
       - ASPNETCORE_FORWARDEDHEADERS_ENABLED=true
