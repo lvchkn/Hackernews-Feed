@@ -46,13 +46,13 @@ services:
       - ./certbot/www:/var/www/certbot:rw
     command: renew --webroot -w /var/www/certbot --agree-tos --register-unsafely-without-email
   postgres:
-    image: postgres:15.15-alpine
+    image: postgres:19.0-alpine
     environment:
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PW}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
       interval: 10s
@@ -61,3 +61,4 @@ services:
     restart: unless-stopped
 volumes:
   pgdata:
+  pgdata19:
