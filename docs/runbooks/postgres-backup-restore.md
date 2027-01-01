@@ -55,7 +55,7 @@ docker stop hnfeed-restore-test
 
 ## Restoring
 
-The target must be an **empty** database, with `feed` stopped. If the current database has anything in it, restore into a new volume as in [postgres-upgrade.md](postgres-upgrade.md#steps), steps 3 and 4, instead of clearing it.
+The target must be an **empty** database, with `feed` stopped. If the current database has anything in it, restore into a new volume as in [postgres-upgrade.md](postgres-upgrade.md#steps), steps 3 and 4, instead of clearing it. Then commit the new volume name before the next deploy, or the deploy switches back to the old volume.
 
 ### 1. Find out which kind of dump you have
 
