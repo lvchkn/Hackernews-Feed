@@ -4,16 +4,12 @@
 
 [`scripts/backup-postgres.sh`](../../scripts/backup-postgres.sh) dumps the database, reads the dump back to check it's complete, and deletes dumps older than 14 days. Settings are described at the top of the script.
 
-Deploys don't copy the script. Install it once, from your own machine:
+Every deploy copies the script to the server and runs it before starting the new version. If the backup fails, the deploy stops and the old version keeps running.
+
+To run it yourself, on the server:
 
 ```bash
-scp scripts/backup-postgres.sh <user>@<server>:hnfeed-proj/hnfeed/
-```
-
-Run it on the server:
-
-```bash
-./backup-postgres.sh
+./scripts/backup-postgres.sh
 ls -lh ~/backups
 ```
 
@@ -24,7 +20,7 @@ If a dump is less than half the size of the largest existing one, the script kee
 After one successful manual run (which also creates `~/backups`), add this with `crontab -e`:
 
 ```cron
-0 3 * * * cd ~/hnfeed-proj/hnfeed && ./backup-postgres.sh >> ~/backups/backup.log 2>&1
+0 3 * * * cd ~/hnfeed-proj/hnfeed && ./scripts/backup-postgres.sh >> ~/backups/backup.log 2>&1
 ```
 
 Nothing sends an alert if it fails, so check `backup.log` and the date of the newest dump from time to time.

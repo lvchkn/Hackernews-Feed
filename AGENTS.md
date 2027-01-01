@@ -33,12 +33,12 @@ Layers:
 ---
 ## Production and Operations
 
-Before changing Postgres versions or volumes, backups, or `nginx.production.conf`, read the matching runbook in `docs/runbooks`. Also check there first when production data is missing or the API returns 502 or CORS errors.
+Before changing Postgres versions or volumes, backups, `nginx.production.conf` or the deploy workflow, read the matching runbook in `docs/runbooks`. Also check there first when production data is missing or the API returns 502 or CORS errors.
 
 Rules:
 
-- A successful pipeline on `main` **deploys to production**. Don't push to `main` unless the user asks.
-- To release, set the same version in `.version` and in the `feed` image tag in `docker-compose.production.yml`. If they differ or stay the same, the deploy can keep running the old image.
+- Pushing to `main` is the release: if the tests pass, it **deploys to production**. Only docs-only pushes don't. Don't push to `main` unless the user asks.
+- Images are tagged with the commit SHA, which the deploy passes to Compose as `FEED_TAG`. There is no version number to edit.
 - EF Core migrations run automatically when the API starts, so releasing a migration applies it to the production database.
 - Never treat a Postgres major version bump as a simple tag change. It needs a new volume and a dump and restore.
 - Never run or suggest `docker compose down -v`, `docker volume rm` or any `prune` on the server.

@@ -1,7 +1,7 @@
 version: "3"
 services:
   feed:
-    image: ghcr.io/lvchkn/hnfeed:2.5.0
+    image: ghcr.io/lvchkn/hnfeed:${FEED_TAG:?FEED_TAG is missing from .env}
     environment:
       - ASPNETCORE_ENVIRONMENT=production
       - ASPNETCORE_FORWARDEDHEADERS_ENABLED=true

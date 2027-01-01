@@ -1,0 +1,175 @@
+# Every push runs the tests. On main, a green run also deploys to production.
+# See docs/runbooks/release.md
+name: ci
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+      - 'LICENSE'
+
+# Runs on main wait for each other, so a deploy is never interrupted halfway.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+
+      - name: Test
+        env:
+          GithubAuth:AppName: ${{ secrets.GH_AUTH_TEST_APP_NAME }}
+          GithubAuth:ClientId: ${{ secrets.GH_AUTH_TEST_CLIENT_ID }}
+          GithubAuth:ClientSecret: ${{ secrets.GH_AUTH_TEST_CLIENT_SECRET }}
+          ClientUrl: ${{ secrets.CLIENT_URL }}
+        run: dotnet test --no-build --configuration Release --verbosity normal
+
+  push-image:
+    name: Push Docker image to Github registry
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+
+      - name: Log in to the Github Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build a Docker image
+        run: docker build -t ghcr.io/lvchkn/hnfeed:${{ github.sha }} -t ghcr.io/lvchkn/hnfeed:latest .
+
+      - name: Push the image to ghcr
+        run: |
+          docker push ghcr.io/lvchkn/hnfeed:${{ github.sha }}
+          docker push ghcr.io/lvchkn/hnfeed:latest
+
+  deploy:
+    name: Deploy to server
+    needs: push-image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the nginx check below compares two commits
+
+      - name: Create .env file
+        run: |
+          touch .env
+          echo FEED_TAG=${{ github.sha }} >> .env
+
+          echo RMQ_HOST=${{ secrets.RMQ_HOST }} >> .env
+          echo RMQ_PORT=${{ secrets.RMQ_PORT }} >> .env
+          echo RMQ_USER=${{ secrets.RMQ_USER }} >> .env
+          echo RMQ_PW=${{ secrets.RMQ_PW }} >> .env
+
+          echo POSTGRES_HOST=${{ secrets.POSTGRES_HOST }} >> .env
+          echo POSTGRES_PORT=${{ secrets.POSTGRES_PORT }} >> .env
+          echo POSTGRES_DB=${{ secrets.POSTGRES_DB }} >> .env
+          echo POSTGRES_USER=${{ secrets.POSTGRES_USER }} >> .env
+          echo POSTGRES_PW=${{ secrets.POSTGRES_PW }} >> .env
+
+          echo GH_APP_NAME=${{ secrets.GH_AUTH_APP_NAME }} >> .env
+          echo GH_CLIENT_ID=${{ secrets.GH_AUTH_CLIENT_ID }} >> .env
+          echo GH_CLIENT_SECRET=${{ secrets.GH_AUTH_CLIENT_SECRET }} >> .env
+
+          echo CLIENT_URL=${{ secrets.CLIENT_URL }} >> .env
+          echo DOMAIN=${{ secrets.DOMAIN }} >> .env
+          echo ADMIN_USERNAMES=${{ secrets.ADMIN_USERNAMES }} >> .env
+
+      - name: Prepare config file
+        run: chmod +x ./prepareConfig.sh && ./prepareConfig.sh domain ${{ secrets.DOMAIN }} nginx.production.conf
+
+      - name: Copy files via ssh key
+        uses: appleboy/scp-action@v1.0.0
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          passphrase: ${{ secrets.SSH_PASSPHRASE }}
+          port: ${{ secrets.SSH_PORT }}
+          source: "nginx.production.conf,./docker-compose.production.yml,./.env,scripts/backup-postgres.sh"
+          target: "~/hnfeed-proj/hnfeed"
+
+      # Migrations run when the new version starts, so the backup has to come first.
+      - name: Back up the database and start compose stack
+        uses: appleboy/ssh-action@v1.2.5
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          passphrase: ${{ secrets.SSH_PASSPHRASE }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            set -e
+            cd ~/hnfeed-proj/hnfeed
+            docker compose -f docker-compose.production.yml pull feed
+            bash scripts/backup-postgres.sh
+            docker compose -f docker-compose.production.yml up -d
+
+      # Goes through nginx and reads the database, so it fails if either of them or the app is down.
+      - name: Check that the API responds
+        id: api_check
+        env:
+          DOMAIN: ${{ secrets.DOMAIN }}
+        run: |
+          curl --fail --silent --show-error --output /dev/null \
+            --max-time 10 --retry 12 --retry-delay 10 --retry-max-time 120 --retry-all-errors \
+            "https://api.$DOMAIN/api/tags"
+
+      # The logs can contain user data, so they are not printed here.
+      - name: Show container status
+        if: failure() && steps.api_check.outcome == 'failure'
+        uses: appleboy/ssh-action@v1.2.5
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          passphrase: ${{ secrets.SSH_PASSPHRASE }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            cd ~/hnfeed-proj/hnfeed
+            docker compose -f docker-compose.production.yml ps -a
+
+      - name: Warn about nginx config changes
+        if: always()
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- nginx.production.conf; then
+            echo "::warning::nginx.production.conf changed. The deploy copied it but did not apply it. See docs/runbooks/nginx.md"
+          fi
