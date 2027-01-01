@@ -153,12 +153,14 @@ public class StoriesRepository : IStoriesRepository
 
     private IQueryable<Story> Filter(SearchCriteria searchCriteria)
     {
+        // With split queries, the page can change between them while the background workers
+        // add stories and update ranks, and EF Core throws DbQueryConcurrencyException
         IQueryable<Story> stories = _dbContext.Stories
             .TagWith("Sort and paginate")
             .AsNoTracking()
             .Include(s => s.Tags)
             .Include(s => s.FavouritedBy)
-            .AsSplitQuery();
+            .AsSingleQuery();
 
         IQueryable<Story> filteredStories = _queryFilter.Filter(stories, searchCriteria);
 

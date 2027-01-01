@@ -43,3 +43,4 @@ appsettings.Production.json
 .env*
 *dump*.sql
 *.dump
+**/TestResults/
