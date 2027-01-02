@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Application.Stories;
 using Microsoft.AspNetCore.Mvc;
 using Shared.Utils;
@@ -13,9 +14,10 @@ public static class StoriesController
             [FromQuery] string? search,
             [FromQuery] int? pageNumber,
             [FromQuery] int? pageSize,
+            ClaimsPrincipal user,
             [FromServices] IStoriesService storiesService) =>
         {
-            var stories = await storiesService.GetPagedAsync(orderBy, search, pageNumber ?? 1, pageSize ?? 10);
+            var stories = await storiesService.GetPagedAsync(orderBy, search, pageNumber ?? 1, pageSize ?? 10, GetUserId(user));
 
             return Results.Ok(stories);
 
@@ -32,5 +34,10 @@ public static class StoriesController
         }).WithTags(EndpointGroupTags.Stories, EndpointGroupTags.Tags);
 
         return app;
+    }
+
+    private static int? GetUserId(ClaimsPrincipal user)
+    {
+        return int.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out int id) ? id : null;
     }
 }

@@ -37,6 +37,7 @@ public static class StoryMapper
             Text = story.Text,
             Tags = story.Tags.Select(t => t.ToTagDto()).ToList(),
             FavouritedBy = story.FavouritedBy.Select(u => u.Id).ToList(),
+            FavouritesCount = story.FavouritesCount,
         };
     }
 }

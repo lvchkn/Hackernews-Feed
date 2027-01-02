@@ -327,6 +327,44 @@ public class StoriesControllerTests
     }
 
     [Fact]
+    public async Task Stories_show_how_many_users_favourited_them_but_not_who()
+    {
+        // Arrange
+        const int ownId = 12345; // the id TestAuthHandler signs in with
+        HttpClient client = _webAppFactory.CreateClient().WithTestAuth();
+        HttpClient anonymousClient = _webAppFactory.CreateClient();
+
+        using IServiceScope scope = _webAppFactory.Services.CreateScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        dbContext.SeedStories();
+        dbContext.SeedUsers();
+
+        var story = new Story { Title = "Favourited by two users", By = "User", Time = 123456 };
+        dbContext.Users.First(u => u.Id != ownId).FavouriteStories.Add(story);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        HttpResponseMessage postResponse = await client.PostAsync($"/api/user/{ownId}/favourites/{story.Id}", null, TestContext.Current.CancellationToken);
+        postResponse.EnsureSuccessStatusCode();
+
+        // Act
+        const string url = "/api/stories?search=Favourited by two users";
+        var ownPage = await client.GetFromJsonAsync<PagedStoriesDto>(url, TestContext.Current.CancellationToken);
+        var anonymousPage = await anonymousClient.GetFromJsonAsync<PagedStoriesDto>(url, TestContext.Current.CancellationToken);
+        var ownFavourites = await client.GetFromJsonAsync<List<StoryDto>>($"/api/user/{ownId}/favourites", TestContext.Current.CancellationToken);
+
+        // Assert
+        StoryDto ownView = Assert.Single(ownPage!.Stories);
+        Assert.Equal([ownId], ownView.FavouritedBy);
+        Assert.Equal(2, ownView.FavouritesCount);
+
+        StoryDto anonymousView = Assert.Single(anonymousPage!.Stories);
+        Assert.Empty(anonymousView.FavouritedBy);
+        Assert.Equal(2, anonymousView.FavouritesCount);
+
+        Assert.Equal(2, Assert.Single(ownFavourites!).FavouritesCount);
+    }
+
+    [Fact]
     public async Task GetStories_EmptyDb()
     {
         // Arrange

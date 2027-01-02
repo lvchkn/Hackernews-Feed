@@ -15,7 +15,8 @@ public interface IStoriesRepository
     Task<PagedStories> GetPagedAsync(IEnumerable<SortParameters> sortingParameters,
         SearchCriteria search,
         int skip,
-        int take);
+        int take,
+        int? currentUserId);
     Task<bool> AddAsync(Story story);
     Task<bool> UpdateAsync(int id, Story updatedStory);
     Task<bool> DeleteAsync(int id);

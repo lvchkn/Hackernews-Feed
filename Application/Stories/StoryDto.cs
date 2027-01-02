@@ -16,5 +16,7 @@ public record StoryDto : IMessage
     public string Url { get; init; } = string.Empty;
     public string Text { get; init; } = string.Empty;
     public List<TagDto> Tags { get; init; } = [];
+    // In the stories feed, this only ever contains the current user's id
     public List<int> FavouritedBy { get; init; } = [];
+    public int FavouritesCount { get; init; }
 }

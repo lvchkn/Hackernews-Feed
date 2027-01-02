@@ -85,9 +85,10 @@ public class StoriesRepository : IStoriesRepository
     public async Task<PagedStories> GetPagedAsync(IEnumerable<SortParameters> sortingParameters,
         SearchCriteria searchCriteria,
         int skip,
-        int take)
+        int take,
+        int? currentUserId)
     {
-        IQueryable<Story> filteredStories = Filter(searchCriteria);
+        IQueryable<Story> filteredStories = Filter(searchCriteria, currentUserId);
         var requestedOrder = sortingParameters.ToList();
 
         IOrderedQueryable<Story> orderedStories = requestedOrder.Count > 0
@@ -151,7 +152,7 @@ public class StoriesRepository : IStoriesRepository
         return true;
     }
 
-    private IQueryable<Story> Filter(SearchCriteria searchCriteria)
+    private IQueryable<Story> Filter(SearchCriteria searchCriteria, int? currentUserId)
     {
         // With split queries, the page can change between them while the background workers
         // add stories and update ranks, and EF Core throws DbQueryConcurrencyException
@@ -159,7 +160,7 @@ public class StoriesRepository : IStoriesRepository
             .TagWith("Sort and paginate")
             .AsNoTracking()
             .Include(s => s.Tags)
-            .Include(s => s.FavouritedBy)
+            .Include(s => s.FavouritedBy.Where(u => u.Id == currentUserId)) // who else did is private
             .AsSingleQuery();
 
         IQueryable<Story> filteredStories = _queryFilter.Filter(stories, searchCriteria);
@@ -184,13 +185,19 @@ public class StoriesRepository : IStoriesRepository
         double filteredStoriesCount = await stories.CountAsync();
         int totalPagesCount = (int)Math.Ceiling(filteredStoriesCount / take);
 
-        List<Story> paginatedStories = await stories.Skip(skip)
+        var page = await stories.Skip(skip)
             .Take(take)
+            .Select(s => new { Story = s, FavouritesCount = s.FavouritedBy.Count })
             .ToListAsync();
+
+        foreach (var item in page)
+        {
+            item.Story.FavouritesCount = item.FavouritesCount;
+        }
 
         return new PagedStories
         {
-            Stories = paginatedStories,
+            Stories = page.Select(item => item.Story).ToList(),
             TotalPagesCount = totalPagesCount,
         };
     }

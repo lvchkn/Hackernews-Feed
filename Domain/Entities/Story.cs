@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace Domain.Entities;
 
 public class Story
@@ -14,4 +16,8 @@ public class Story
     public string Text { get; init; } = string.Empty;
     public List<Tag> Tags { get; init; } = [];
     public List<User> FavouritedBy { get; init; } = [];
+
+    // Counted by the queries that return stories to clients, because FavouritedBy may be filtered
+    [NotMapped]
+    public int FavouritesCount { get; set; }
 }
