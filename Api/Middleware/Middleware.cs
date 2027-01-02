@@ -12,6 +12,7 @@ public static class Middleware
             })
             .UseMiddleware<CustomExceptionHandler>()
             .UseCors()
+            .UseMiddleware<CrossSiteRequestBlocker>()
             .UseAuthentication()
             .UseRateLimiter()
             .UseAuthorization()
