@@ -1,3 +1,4 @@
+using Api.ServiceCollectionExtensions;
 using Application.Interests;
 using Microsoft.AspNetCore.Mvc;
 using Shared.Utils;
@@ -27,6 +28,7 @@ public static class InterestsController
     
         }).RequireAuthorization().WithTags(EndpointGroupTags.Interests);
         
+        // Interests are shared, so any user can add one, but only admins can change or delete them
         app.MapPost("/api/interests", async (
             [FromBody] InterestDto interest, 
             [FromServices] IInterestsService interestsService) =>
@@ -56,7 +58,7 @@ public static class InterestsController
 
             return Results.NoContent();
             
-        }).RequireAuthorization().WithTags(EndpointGroupTags.Interests);
+        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.Interests);
         
         app.MapDelete("/api/interests/{id}", async (
             [FromRoute] int id, 
@@ -66,7 +68,7 @@ public static class InterestsController
 
             return Results.NoContent();
             
-        }).RequireAuthorization().WithTags(EndpointGroupTags.Interests);
+        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.Interests);
 
         return app;
     }

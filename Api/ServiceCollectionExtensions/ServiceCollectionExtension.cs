@@ -16,6 +16,8 @@ public static class ServiceCollectionExtension
             {
                 options.AddPolicy(GithubAuth.AuthorizationPolicy, policy =>
                     policy.RequireRole(GithubAuth.AuthorizationRole));
+                options.AddPolicy(GithubAuth.OwnerOrAdminPolicy, policy =>
+                    policy.RequireAuthenticatedUser().RequireAssertion(GithubAuth.IsOwnerOrAdmin));
             })
             .AddCorsPolicy(configuration)
             .AddEndpointsApiExplorer()

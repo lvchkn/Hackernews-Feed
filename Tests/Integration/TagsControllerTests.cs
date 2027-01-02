@@ -1,6 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using Api;
 using Application.Paging;
 using Application.Tags;
 using Domain.Entities;
@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Tests.Integration;
 
-[Collection("Test server collection")]
+[Collection(nameof(CustomCollectionDefinition))]
 public class TagsControllerTests
 {
     private readonly TestServerFixture<Program> _webAppFactory;

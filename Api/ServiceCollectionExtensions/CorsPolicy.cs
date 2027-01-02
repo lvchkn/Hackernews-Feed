@@ -6,18 +6,13 @@ public static class CorsPolicy
 {
     public static IServiceCollection AddCorsPolicy(this IServiceCollection services, IConfiguration configuration)
     {
-        var clientUrl = configuration.GetValue<string>("ClientUrl");
-        
-        if (clientUrl is null) throw new ConfigurationException("No allowed origins provided!");
-        
+        string[] allowedOrigins = GetAllowedOrigins(configuration);
+
         services.AddCors(options =>
         {
-            options.AddDefaultPolicy(policy => 
+            options.AddDefaultPolicy(policy =>
             {
-                policy.WithOrigins($"https://{clientUrl}", 
-                        $"https://www.{clientUrl}", 
-                        $"http://{clientUrl}", 
-                        $"http://www.{clientUrl}")
+                policy.WithOrigins(allowedOrigins)
                     .AllowAnyHeader()
                     .AllowAnyMethod()
                     .AllowCredentials();
@@ -25,5 +20,20 @@ public static class CorsPolicy
         });
 
         return services;
+    }
+
+    public static string[] GetAllowedOrigins(IConfiguration configuration)
+    {
+        string? clientUrl = configuration.GetValue<string>("ClientUrl");
+
+        if (clientUrl is null) throw new ConfigurationException("No allowed origins provided!");
+
+        return
+        [
+            $"https://{clientUrl}",
+            $"https://www.{clientUrl}",
+            $"http://{clientUrl}",
+            $"http://www.{clientUrl}"
+        ];
     }
 }

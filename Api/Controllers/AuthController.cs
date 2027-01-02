@@ -1,3 +1,5 @@
+using Api.ServiceCollectionExtensions;
+using Api.Utils;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Shared.Utils;
@@ -8,20 +10,20 @@ public static class AuthController
 {
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/login", ([FromQuery] string? returnUrl) =>
+        app.MapGet("/login", ([FromQuery] string? returnUrl, [FromServices] IConfiguration configuration) =>
         {
             return Results.Challenge(new AuthenticationProperties
             {
-                RedirectUri = returnUrl ?? "/",
+                RedirectUri = ReturnUrl.Validate(returnUrl, CorsPolicy.GetAllowedOrigins(configuration)),
             }, ["Github"]);
             
         }).WithTags(EndpointGroupTags.Authentication);
 
-        app.MapGet("/logout", ([FromQuery] string? returnUrl) =>
+        app.MapGet("/logout", ([FromQuery] string? returnUrl, [FromServices] IConfiguration configuration) =>
         {
             return Results.SignOut(new AuthenticationProperties
             {
-                RedirectUri = returnUrl ?? "/",
+                RedirectUri = ReturnUrl.Validate(returnUrl, CorsPolicy.GetAllowedOrigins(configuration)),
             });
             
         }).WithTags(EndpointGroupTags.Authentication);
