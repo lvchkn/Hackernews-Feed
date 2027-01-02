@@ -18,7 +18,7 @@ public static class UsersController
 
             return Results.Ok(userInterests);
             
-        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.UsersInterests);
+        }).RequireAuthorization(GithubAuth.OwnerOrAdminPolicy).WithTags(EndpointGroupTags.UsersInterests);
 
         app.MapPost("/api/user/{id}/interests", async (
             [FromRoute] int id,
@@ -29,18 +29,18 @@ public static class UsersController
 
             return Results.Created();
 
-        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.UsersInterests);
+        }).RequireAuthorization(GithubAuth.OwnerOrAdminPolicy).WithTags(EndpointGroupTags.UsersInterests);
 
-        app.MapDelete("/api/user/{userId}/interests/{interestId}", async (
-            [FromRoute] int userId, 
+        app.MapDelete("/api/user/{id}/interests/{interestId}", async (
+            [FromRoute] int id,
             [FromRoute] int interestId,
             [FromServices] IUsersService usersService) =>
         {
-            await usersService.DeleteInterestAsync(userId, interestId);
+            await usersService.DeleteInterestAsync(id, interestId);
 
             return Results.NoContent();
 
-        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.UsersInterests);
+        }).RequireAuthorization(GithubAuth.OwnerOrAdminPolicy).WithTags(EndpointGroupTags.UsersInterests);
 
         app.MapGet("/api/user/{id}/favourites", async (
             [FromRoute] int id,
@@ -50,7 +50,7 @@ public static class UsersController
 
             return Results.Ok(stories);
 
-        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.UsersFavourites);
+        }).RequireAuthorization(GithubAuth.OwnerOrAdminPolicy).WithTags(EndpointGroupTags.UsersFavourites);
 
         app.MapPost("/api/user/{id}/favourites/{storyId}", async (
             [FromRoute] int id, 
@@ -61,7 +61,7 @@ public static class UsersController
 
             return Results.Created();
 
-        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.UsersFavourites);
+        }).RequireAuthorization(GithubAuth.OwnerOrAdminPolicy).WithTags(EndpointGroupTags.UsersFavourites);
 
         app.MapDelete("/api/user/{id}/favourites/{storyId}", async (
             [FromRoute] int id,
@@ -72,7 +72,7 @@ public static class UsersController
 
             return Results.NoContent();
 
-        }).RequireAuthorization(GithubAuth.AuthorizationPolicy).WithTags(EndpointGroupTags.UsersFavourites);
+        }).RequireAuthorization(GithubAuth.OwnerOrAdminPolicy).WithTags(EndpointGroupTags.UsersFavourites);
 
         return app;
     }

@@ -1,13 +1,15 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Domain.Entities;
 using Xunit;
 using Microsoft.Extensions.DependencyInjection;
 using Infrastructure.Db;
+using Api;
 
 namespace Tests.Integration;
 
-[Collection("Test server collection")]
+[Collection(nameof(CustomCollectionDefinition))]
 public class InterestsControllerTests
 {
     private readonly TestServerFixture<Program> _webAppFactory;
@@ -35,13 +37,12 @@ public class InterestsControllerTests
         // Arrange
         var interest = new CreateInterestRequest("Cloud Native Technologies", -1);
         var serializedInterest = JsonSerializer.Serialize(interest);
-        
+
         var interestString = new StringContent(serializedInterest);
         interestString.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
-        var client = _webAppFactory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
-        
+        var client = _webAppFactory.CreateClient().WithTestAuth(isAdmin: true);
+
         // Act 1 - add new interest
         var postResponse = await client.PostAsync("/api/interests", interestString, TestContext.Current.CancellationToken);
 
@@ -53,7 +54,7 @@ public class InterestsControllerTests
 
         // Act 2 - get newly added interest by id
         var getByIdResponse = await client.GetAsync($"/api/interests/{postedInterestId}", TestContext.Current.CancellationToken);
-    
+
         var getByIdResponseJson = await getByIdResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         var actualInterest = JsonSerializer.Deserialize<CreateInterestRequest>(getByIdResponseJson, _jsonSerializerOptions);
@@ -72,16 +73,16 @@ public class InterestsControllerTests
 
         var updatedInterestStringContent = new StringContent(serializedUpdatedInterest);
         updatedInterestStringContent.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        
+
         var putResponse = await client.PutAsync($"/api/interests/{postedInterestId}", updatedInterestStringContent, TestContext.Current.CancellationToken);
-        
+
         // Assert 3 - update interest
         putResponse.EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.NoContent, putResponse.StatusCode);
 
         // Act 4 - get updated interest by name
         var getByIdUpdatedResponse = await client.GetAsync($"/api/interests/{updatedInterest.Id}", TestContext.Current.CancellationToken);
-    
+
         var getByIdUpdatedResponseJson = await getByIdUpdatedResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         var returnedUpdatedInterest = JsonSerializer.Deserialize<CreateInterestRequest>(getByIdUpdatedResponseJson, _jsonSerializerOptions);
@@ -98,7 +99,7 @@ public class InterestsControllerTests
 
         // Act 6 - try to get the deleted interest
         var getByIdDeletedResponse = await client.GetAsync($"/api/interests/{returnedUpdatedInterest?.Id}", TestContext.Current.CancellationToken);
-        
+
         // Assert 6 - delete interest
         Assert.Equal(HttpStatusCode.NotFound, getByIdDeletedResponse.StatusCode);
     }
@@ -109,10 +110,10 @@ public class InterestsControllerTests
         // Arrange
         var client = _webAppFactory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
-        
+
         // Act
         var response = await client.GetAsync($"/api/interests/999999", TestContext.Current.CancellationToken);
-        
+
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
 
@@ -163,8 +164,7 @@ public class InterestsControllerTests
     public async Task UpdateInterest_ValidationErrors_ReturnsBadRequest()
     {
         // Arrange
-        var client = _webAppFactory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
+        var client = _webAppFactory.CreateClient().WithTestAuth(isAdmin: true);
 
         using var scope = _webAppFactory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -196,6 +196,29 @@ public class InterestsControllerTests
     }
 
     [Fact]
+    public async Task UpdateAndDeleteInterest_WhenNotAdmin_ReturnForbidden()
+    {
+        // Arrange
+        var client = _webAppFactory.CreateClient().WithTestAuth();
+
+        using var scope = _webAppFactory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var interest = new Interest { Text = "Shared interest" };
+        dbContext.Interests.Add(interest);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        // Act
+        var putResponse = await client.PutAsJsonAsync($"/api/interests/{interest.Id}", new { Text = "Changed" }, TestContext.Current.CancellationToken);
+        var deleteResponse = await client.DeleteAsync($"/api/interests/{interest.Id}", TestContext.Current.CancellationToken);
+        var getResponse = await client.GetAsync($"/api/interests/{interest.Id}", TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, putResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, deleteResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
+    }
+
+    [Fact]
     public async Task Authentication_Authorization_Enforced()
     {
         // Arrange
@@ -209,7 +232,7 @@ public class InterestsControllerTests
         // Act 2 - authenticated request
         var authResp = await authClient.GetAsync("/api/interests", TestContext.Current.CancellationToken);
 
-        // Assert        
+        // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticatedResponse.StatusCode);
         authResp.EnsureSuccessStatusCode();
     }

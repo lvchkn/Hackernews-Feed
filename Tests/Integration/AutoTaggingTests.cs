@@ -1,3 +1,4 @@
+using Api;
 using Application.Stories;
 using Application.Tags;
 using Infrastructure.Db;
@@ -7,7 +8,7 @@ using Xunit;
 
 namespace Tests.Integration;
 
-[Collection("Test server collection")]
+[Collection(nameof(CustomCollectionDefinition))]
 public class AutoTaggingTests
 {
     private readonly TestServerFixture<Program> _webAppFactory;

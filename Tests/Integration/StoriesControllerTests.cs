@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Api;
 using Application.Paging;
 using Application.Stories;
 using Application.Tags;
@@ -12,7 +13,7 @@ using Xunit;
 
 namespace Tests.Integration;
 
-[Collection("Test server collection")]
+[Collection(nameof(CustomCollectionDefinition))]
 public class StoriesControllerTests
 {
     private readonly TestServerFixture<Program> _webAppFactory;

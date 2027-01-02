@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.Authorization;
 using Shared.Exceptions;
 
 namespace Api.ServiceCollectionExtensions;
@@ -12,6 +13,7 @@ namespace Api.ServiceCollectionExtensions;
 public static class GithubAuth
 {
     public const string AuthorizationPolicy = "AdminOnly";
+    public const string OwnerOrAdminPolicy = "OwnerOrAdmin";
     public const string AuthorizationRole = "Admin";
 
     private record GithubAuthSettings
@@ -23,6 +25,22 @@ public static class GithubAuth
         public required string TokenEndpoint { get; init; }
         public required string UserInformationEndpoint { get; init; }
         public string[] AdminUsernames { get; init; } = [];
+    }
+
+    // For /api/user/{id}/... routes: users may access their own data, admins may access anyone's
+    public static bool IsOwnerOrAdmin(AuthorizationHandlerContext context)
+    {
+        if (context.User.IsInRole(AuthorizationRole))
+        {
+            return true;
+        }
+
+        string? userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        return !string.IsNullOrEmpty(userId)
+            && context.Resource is HttpContext httpContext
+            && httpContext.GetRouteValue("id") is string routeUserId
+            && routeUserId == userId;
     }
 
     public static IServiceCollection AddGithubAuth(this IServiceCollection services, IConfiguration configuration)
@@ -40,7 +58,7 @@ public static class GithubAuth
         })
         .AddOAuth("Github", config =>
         {
-            var githubAuth = configuration.GetSection("GithubAuth").Get<GithubAuthSettings>() 
+            var githubAuth = configuration.GetSection("GithubAuth").Get<GithubAuthSettings>()
                              ?? throw new ConfigurationException("GithubAuth section is missing");
 
             config.ClientId = githubAuth.ClientId;
@@ -66,7 +84,7 @@ public static class GithubAuth
 
                     using var response = await context.Backchannel.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.HttpContext.RequestAborted);
                     response.EnsureSuccessStatusCode();
-                    
+
                     using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(context.HttpContext.RequestAborted));
                     context.RunClaimActions(payload.RootElement);
 
@@ -78,7 +96,7 @@ public static class GithubAuth
                     }
                 },
 
-                OnRedirectToAuthorizationEndpoint = context => 
+                OnRedirectToAuthorizationEndpoint = context =>
                 {
                     if (context.Request.Path.StartsWithSegments("/api"))
                     {
@@ -91,7 +109,7 @@ public static class GithubAuth
 
                     return Task.CompletedTask;
                 },
-                
+
                 // OnRemoteFailure = context =>
                 // {
                 //     logger.LogError(context.Failure?.ToString() ?? "Error occurred during authentication");

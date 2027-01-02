@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text;
 using System.Text.Json;
 using Application.Stories;
@@ -6,11 +7,14 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using Shared.Exceptions;
 
 namespace Infrastructure.Workers;
 
 public class StoryFetcher : BackgroundService
 {
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConnectionFactory _connectionFactory;
     private readonly ILogger<StoryFetcher> _logger;
@@ -31,8 +35,8 @@ public class StoryFetcher : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("Story fetcher executing");
-        var connection = await _connectionFactory.CreateConnectionAsync(stoppingToken);
-        var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
+        IConnection connection = await _connectionFactory.CreateConnectionAsync(stoppingToken);
+        IChannel channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
         const string exchangeName = "feed";
         const string queueName = "stories";
@@ -50,20 +54,65 @@ public class StoryFetcher : BackgroundService
             string message = Encoding.UTF8.GetString(body);
             _logger.LogInformation("Message received: {Message}", message);
 
-            var story = JsonSerializer.Deserialize<StoryDto>(message, _jsonSerializerOptions);
-
-            if (story is not null)
+            // Every message must be acked or rejected. Unhandled ones count towards the prefetch
+            // limit, and the client hides the exception, so the queue would silently stop.
+            try
             {
-                using var scope = _scopeFactory.CreateScope();
-                var storiesService = scope.ServiceProvider.GetRequiredService<IStoriesService>();
-
-                await storiesService.AddAsync(story);
-                _logger.LogInformation("Message saved: {Story}", story.ToString());
+                await SaveStoryAsync(message);
+            }
+            catch (StoryAlreadyExistsException)
+            {
+                _logger.LogInformation("Story is already saved, skipping the message");
+            }
+            catch (Exception exception) when (IsTransient(exception))
+            {
+                _logger.LogWarning(exception, "Database is unavailable, returning the message to the queue");
+                await Task.Delay(RetryDelay, stoppingToken);
+                await channel.BasicRejectAsync(eventArgs.DeliveryTag, requeue: true, cancellationToken: stoppingToken);
+                return;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Message can't be processed, dropping it: {Message}", message);
+                await channel.BasicRejectAsync(eventArgs.DeliveryTag, requeue: false, cancellationToken: stoppingToken);
+                return;
             }
 
             await channel.BasicAckAsync(eventArgs.DeliveryTag, false, cancellationToken: stoppingToken);
         };
 
         await channel.BasicConsumeAsync(queueName, autoAck: false, consumer, cancellationToken: stoppingToken);
+    }
+
+    private async Task SaveStoryAsync(string message)
+    {
+        StoryDto? story = JsonSerializer.Deserialize<StoryDto>(message, _jsonSerializerOptions);
+
+        if (story is null)
+        {
+            return;
+        }
+
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        IStoriesService storiesService = scope.ServiceProvider.GetRequiredService<IStoriesService>();
+
+        await storiesService.AddAsync(story);
+        _logger.LogInformation("Message saved: {Story}", story.ToString());
+    }
+
+    // EF Core wraps the database exception, so look through the inner ones too
+    private static bool IsTransient(Exception? exception)
+    {
+        while (exception is not null)
+        {
+            if (exception is DbException { IsTransient: true })
+            {
+                return true;
+            }
+
+            exception = exception.InnerException;
+        }
+
+        return false;
     }
 }
