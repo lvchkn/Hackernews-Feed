@@ -190,6 +190,16 @@ public class UsersRepository : IUsersRepository
             return null;
         }
 
+        Dictionary<int, int> favouritesCounts = await _dbContext.Stories
+            .Where(s => s.FavouritedBy.Any(u => u.Id == id))
+            .Select(s => new { s.Id, s.FavouritedBy.Count })
+            .ToDictionaryAsync(s => s.Id, s => s.Count);
+
+        foreach (Story story in user.FavouriteStories)
+        {
+            story.FavouritesCount = favouritesCounts.GetValueOrDefault(story.Id);
+        }
+
         return user.FavouriteStories;
     }
 }

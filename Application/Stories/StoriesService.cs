@@ -62,7 +62,7 @@ public class StoriesService : IStoriesService
         return story.ToStoryDto();
     }
 
-    public async Task<PagedStoriesDto> GetPagedAsync(string? orderBy, string? search, int pageNumber, int pageSize)
+    public async Task<PagedStoriesDto> GetPagedAsync(string? orderBy, string? search, int pageNumber, int pageSize, int? currentUserId)
     {
         if (pageSize <= 0)
         {
@@ -78,7 +78,7 @@ public class StoriesService : IStoriesService
         int take = pageSize;
         var searchCriteria = new SearchCriteria(search, 0);
 
-        PagedStories pagedObject = await _storiesRepository.GetPagedAsync(parsedSortingParameters, searchCriteria, skip, take);
+        PagedStories pagedObject = await _storiesRepository.GetPagedAsync(parsedSortingParameters, searchCriteria, skip, take, currentUserId);
 
         var stories = pagedObject.Stories.Select(s => s.ToStoryDto()).ToList();
 
