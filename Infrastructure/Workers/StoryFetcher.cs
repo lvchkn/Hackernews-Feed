@@ -20,7 +20,8 @@ public class StoryFetcher : BackgroundService
     private readonly ILogger<StoryFetcher> _logger;
     private readonly JsonSerializerOptions _jsonSerializerOptions = new ()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        RespectNullableAnnotations = true // a null in a required field is an invalid message
     };
 
     public StoryFetcher(IServiceScopeFactory scopeFactory,
@@ -64,17 +65,17 @@ public class StoryFetcher : BackgroundService
             {
                 _logger.LogInformation("Story is already saved, skipping the message");
             }
-            catch (Exception exception) when (IsTransient(exception))
+            catch (Exception exception) when (IsInvalidMessage(exception))
             {
-                _logger.LogWarning(exception, "Database is unavailable, returning the message to the queue");
-                await Task.Delay(RetryDelay, stoppingToken);
-                await channel.BasicRejectAsync(eventArgs.DeliveryTag, requeue: true, cancellationToken: stoppingToken);
+                _logger.LogError(exception, "Message is invalid, dropping it: {Message}", message);
+                await channel.BasicRejectAsync(eventArgs.DeliveryTag, requeue: false, cancellationToken: stoppingToken);
                 return;
             }
             catch (Exception exception)
             {
-                _logger.LogError(exception, "Message can't be processed, dropping it: {Message}", message);
-                await channel.BasicRejectAsync(eventArgs.DeliveryTag, requeue: false, cancellationToken: stoppingToken);
+                _logger.LogError(exception, "Story couldn't be saved, returning the message to the queue");
+                await Task.Delay(RetryDelay, stoppingToken);
+                await channel.BasicRejectAsync(eventArgs.DeliveryTag, requeue: true, cancellationToken: stoppingToken);
                 return;
             }
 
@@ -100,12 +101,14 @@ public class StoryFetcher : BackgroundService
         _logger.LogInformation("Message saved: {Story}", story.ToString());
     }
 
-    // EF Core wraps the database exception, so look through the inner ones too
-    private static bool IsTransient(Exception? exception)
+    // Only messages that can never be saved count as invalid: malformed JSON, or values that Postgres
+    // rejects (SQLSTATE classes 22, data exception, and 23, constraint violation).
+    // EF Core wraps the database exception, so look through the inner ones too.
+    private static bool IsInvalidMessage(Exception? exception)
     {
         while (exception is not null)
         {
-            if (exception is DbException { IsTransient: true })
+            if (exception is JsonException or DbException { SqlState: ['2', '2' or '3', ..] })
             {
                 return true;
             }
